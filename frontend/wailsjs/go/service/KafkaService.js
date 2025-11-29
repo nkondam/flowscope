@@ -14,6 +14,10 @@ export function DeleteConnection(arg1) {
   return window['go']['service']['KafkaService']['DeleteConnection'](arg1);
 }
 
+export function DeleteTopic(arg1) {
+  return window['go']['service']['KafkaService']['DeleteTopic'](arg1);
+}
+
 export function Disconnect() {
   return window['go']['service']['KafkaService']['Disconnect']();
 }

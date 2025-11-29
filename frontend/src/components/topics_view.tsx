@@ -1,8 +1,8 @@
 import { useState, useEffect, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { PlusCircle } from 'lucide-react';
-import { CreateTopic, ListTopics } from '../../wailsjs/go/service/KafkaService';
+import { PlusCircle, Trash2 } from 'lucide-react';
+import { CreateTopic, ListTopics, DeleteTopic } from '../../wailsjs/go/service/KafkaService';
 import { service } from "../../wailsjs/go/models";
 import {
     Dialog,
@@ -22,6 +22,8 @@ type Topic = service.Topic;
 export function TopicsView() {
     const [topics, setTopics] = useState<Topic[]>([]);
     const [isDialogOpen, setDialogOpen] = useState(false);
+    const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
+    const [topicToDelete, setTopicToDelete] = useState<string | null>(null);
 
     const fetchTopics = () => {
         ListTopics().then(setTopics).catch(console.error);
@@ -44,6 +46,26 @@ export function TopicsView() {
                 setDialogOpen(false);
             })
             .catch(console.error);
+    };
+
+    const handleDelete = (name: string) => {
+        setTopicToDelete(name);
+        setDeleteConfirmationOpen(true);
+    };
+
+    const confirmDelete = () => {
+        if (topicToDelete) {
+            DeleteTopic(topicToDelete)
+                .then(() => {
+                    // Optimistically update the UI
+                    setTopics((prevTopics) => prevTopics.filter((t) => t.name !== topicToDelete));
+                    setDeleteConfirmationOpen(false);
+                    setTopicToDelete(null);
+                    // Fetch topics again to be sure, but the UI is already updated
+                    // fetchTopics();
+                })
+                .catch(console.error);
+        }
     };
 
     return (
@@ -88,15 +110,34 @@ export function TopicsView() {
                                 <Button type="submit">Create Topic</Button>
                             </DialogFooter>
                         </form>
+
                     </DialogContent>
                 </Dialog>
             </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">  
+
+            <Dialog open={deleteConfirmationOpen} onOpenChange={setDeleteConfirmationOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Confirm Deletion</DialogTitle>
+                        <DialogDescription>
+                            Are you sure you want to delete topic "{topicToDelete}"? This action cannot be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setDeleteConfirmationOpen(false)}>Cancel</Button>
+                        <Button variant="destructive" onClick={confirmDelete}>Delete</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {topics.map((topic) => (
                     <Card key={topic.name}>
-                        <CardHeader>
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                             <CardTitle>{topic.name}</CardTitle>
+                            <Button variant="ghost" size="icon" onClick={() => handleDelete(topic.name)}>
+                                <Trash2 className="h-4 w-4 text-red-500" />
+                            </Button>
                         </CardHeader>
                         <CardContent>
                             <p>Partitions: {topic.numPartitions}</p>

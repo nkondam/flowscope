@@ -23,6 +23,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
+  SidebarFooter,
 } from '@/components/ui/sidebar.tsx';
 import { ClustersView } from '@/components/clusters_view';
 import { TopicsView } from '@/components/topics_view';
@@ -113,7 +114,6 @@ export function AppSidebar({
                 <span className="truncate font-semibold">Flowscope</span>
                 <span className="truncate text-xs">Kafka Manager</span>
               </div>
-              <SidebarTrigger className="ml-auto" />
             </div>
           </SidebarMenuItem>
           <SidebarMenuItem>
@@ -177,6 +177,13 @@ export function AppSidebar({
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarTrigger />
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
 
     </Sidebar>
   );

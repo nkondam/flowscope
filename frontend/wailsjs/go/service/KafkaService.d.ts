@@ -9,6 +9,8 @@ export function CreateTopic(arg1:string,arg2:number,arg3:number):Promise<void>;
 
 export function DeleteConnection(arg1:number):Promise<void>;
 
+export function DeleteTopic(arg1:string):Promise<void>;
+
 export function Disconnect():Promise<void>;
 
 export function GetActiveConnection():Promise<service.Connection>;

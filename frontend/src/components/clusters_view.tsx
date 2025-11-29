@@ -26,6 +26,8 @@ export function ClustersView() {
     const [activeConnection, setActiveConnection] = useState<Connection | null>(null);
     const [isDialogOpen, setDialogOpen] = useState(false);
     const [useSSL, setUseSSL] = useState(false);
+    const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
+    const [connectionToDelete, setConnectionToDelete] = useState<number | null>(null);
 
     const fetchConnections = () => {
         GetConnections().then(setConnections).catch(console.error);
@@ -79,10 +81,17 @@ export function ClustersView() {
     };
 
     const handleDelete = (id: number) => {
-        if (confirm("Are you sure you want to delete this connection?")) {
-            DeleteConnection(id)
+        setConnectionToDelete(id);
+        setDeleteConfirmationOpen(true);
+    };
+
+    const confirmDelete = () => {
+        if (connectionToDelete !== null) {
+            DeleteConnection(connectionToDelete)
                 .then(() => {
                     fetchConnections();
+                    setDeleteConfirmationOpen(false);
+                    setConnectionToDelete(null);
                 })
                 .catch(console.error);
         }
@@ -161,6 +170,21 @@ export function ClustersView() {
                     </DialogContent>
                 </Dialog>
             </div>
+
+            <Dialog open={deleteConfirmationOpen} onOpenChange={setDeleteConfirmationOpen}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Confirm Deletion</DialogTitle>
+                        <DialogDescription>
+                            Are you sure you want to delete this connection? This action cannot be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button variant="outline" onClick={() => setDeleteConfirmationOpen(false)}>Cancel</Button>
+                        <Button variant="destructive" onClick={confirmDelete}>Delete</Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {connections.map((conn) => (

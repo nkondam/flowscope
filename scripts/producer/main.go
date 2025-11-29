@@ -4,56 +4,134 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 )
 
+const (
+	topic     = "test-topic"
+	broker    = "localhost:9093"
+	partition = 0
+)
+
 func main() {
-	// Configuration
-	topic := "test-topic"
-	partition := 0
-	broker := "localhost:9093"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	fmt.Printf("Starting producer for topic '%s' at %s\n", topic, broker)
+	// Handle graceful shutdown
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
-	conn, err := kafka.DialLeader(context.Background(), "tcp", broker, topic, partition)
+	var wg sync.WaitGroup
+
+	// Start Producer
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		runProducer(ctx)
+	}()
+
+	// Start Fast Consumer Group
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		runConsumer(ctx, "group-fast", 0) // 0 delay
+	}()
+
+	// Start Slow Consumer Group
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		runConsumer(ctx, "group-slow", 2*time.Second) // 2s delay
+	}()
+
+	fmt.Println("Services started. Press Ctrl+C to stop.")
+	<-sigChan
+	fmt.Println("\nShutdown signal received. Stopping services...")
+	cancel()
+	wg.Wait()
+	fmt.Println("All services stopped.")
+}
+
+func runProducer(ctx context.Context) {
+	conn, err := kafka.DialLeader(ctx, "tcp", broker, topic, partition)
 	if err != nil {
-		log.Fatal("failed to dial leader:", err)
+		log.Printf("Producer failed to dial leader: %v", err)
+		return
 	}
 	defer conn.Close()
 
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	i := 0
-	for range ticker.C {
-		i++
-		// Generate a larger JSON message
-		msg := fmt.Sprintf(`{
-			"id": %d,
-			"timestamp": "%s",
-			"type": "test-event",
-			"payload": {
-				"description": "This is a larger message to test the expand functionality in the consumer view.",
-				"data": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.",
-				"details": {
-					"field1": "value1",
-					"field2": "value2",
-					"field3": [1, 2, 3, 4, 5],
-					"nested": {
-						"deep": "property"
-					}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			i++
+			msg := fmt.Sprintf(`{
+				"id": %d,
+				"timestamp": "%s",
+				"type": "test-event",
+				"payload": {
+					"description": "Test message %d",
+					"data": "Some random data for testing consumer groups."
 				}
+			}`, i, time.Now().Format(time.RFC3339), i)
+
+			_, err := conn.WriteMessages(
+				kafka.Message{Value: []byte(msg)},
+			)
+			if err != nil {
+				log.Printf("Producer failed to write: %v", err)
+			} else {
+				fmt.Printf("[Producer] Sent message %d\n", i)
 			}
-		}`, i, time.Now().Format(time.RFC3339))
-		_, err := conn.WriteMessages(
-			kafka.Message{Value: []byte(msg)},
-		)
+		}
+	}
+}
+
+func runConsumer(ctx context.Context, groupID string, delay time.Duration) {
+	r := kafka.NewReader(kafka.ReaderConfig{
+		Brokers:  []string{broker},
+		Topic:    topic,
+		GroupID:  groupID,
+		MinBytes: 10e3, // 10KB
+		MaxBytes: 10e6, // 10MB
+	})
+	defer r.Close()
+
+	fmt.Printf("[%s] Started consuming...\n", groupID)
+
+	for {
+		m, err := r.FetchMessage(ctx)
 		if err != nil {
-			log.Printf("failed to write messages: %v", err)
-		} else {
-			fmt.Printf("Sent: %s\n", msg)
+			if ctx.Err() != nil {
+				return // Context canceled
+			}
+			log.Printf("[%s] Error fetching message: %v", groupID, err)
+			continue
+		}
+
+		fmt.Printf("[%s] Processing message at offset %d\n", groupID, m.Offset)
+
+		if delay > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+
+		if err := r.CommitMessages(ctx, m); err != nil {
+			log.Printf("[%s] Failed to commit message: %v", groupID, err)
 		}
 	}
 }

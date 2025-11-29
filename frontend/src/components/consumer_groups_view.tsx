@@ -16,51 +16,94 @@ import {
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ListConsumerGroups, GetConsumerGroupOffsets, UpdateConsumerGroupOffset } from '../../wailsjs/go/service/KafkaService';
-import { service } from "../../wailsjs/go/models";
 
-type ConsumerGroup = service.ConsumerGroup;
-type GroupOffset = service.GroupOffset;
+import { MoreHorizontal, Loader2 } from 'lucide-react';
+
+
+
+interface FlatGroupRow {
+    groupId: string;
+    state: string;
+    topic: string;
+    partition: number;
+    offset: number;
+}
 
 export function ConsumerGroupsView() {
-    const [groups, setGroups] = useState<ConsumerGroup[]>([]);
-    const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
-    const [offsets, setOffsets] = useState<GroupOffset[]>([]);
-    const [editingOffset, setEditingOffset] = useState<GroupOffset | null>(null);
+    const [rows, setRows] = useState<FlatGroupRow[]>([]);
+    const [isLoading, setIsLoading] = useState(false);
+    const [editingRow, setEditingRow] = useState<FlatGroupRow | null>(null);
     const [newOffsetValue, setNewOffsetValue] = useState<string>("");
     const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
 
-    useEffect(() => {
-        ListConsumerGroups().then(setGroups).catch(console.error);
-    }, []);
+    const fetchData = async () => {
+        setIsLoading(true);
+        try {
+            const groups = await ListConsumerGroups();
+            const newRows: FlatGroupRow[] = [];
 
-    const handleGroupClick = (groupId: string) => {
-        if (selectedGroup === groupId) {
-            setSelectedGroup(null);
-            setOffsets([]);
-        } else {
-            setSelectedGroup(groupId);
-            GetConsumerGroupOffsets(groupId).then(setOffsets).catch(console.error);
+            for (const group of groups) {
+                try {
+                    const offsets = await GetConsumerGroupOffsets(group.id);
+                    if (offsets && offsets.length > 0) {
+                        for (const offset of offsets) {
+                            newRows.push({
+                                groupId: group.id,
+                                state: group.state,
+                                topic: offset.topic,
+                                partition: offset.partition,
+                                offset: offset.offset,
+                            });
+                        }
+                    } else {
+                        // Group with no offsets? Show at least the group info
+                        newRows.push({
+                            groupId: group.id,
+                            state: group.state,
+                            topic: "-",
+                            partition: -1,
+                            offset: -1,
+                        });
+                    }
+                } catch (err) {
+                    console.error(`Failed to fetch offsets for group ${group.id}:`, err);
+                }
+            }
+            setRows(newRows);
+        } catch (err) {
+            console.error("Failed to list consumer groups:", err);
+        } finally {
+            setIsLoading(false);
         }
     };
 
-    const handleEditOffset = (offset: GroupOffset) => {
-        setEditingOffset(offset);
-        setNewOffsetValue(offset.offset.toString());
+    useEffect(() => {
+        fetchData();
+    }, []);
+
+    const handleEditOffset = (row: FlatGroupRow) => {
+        setEditingRow(row);
+        setNewOffsetValue(row.offset.toString());
         setIsEditDialogOpen(true);
     };
 
     const handleSaveOffset = () => {
-        if (selectedGroup && editingOffset) {
+        if (editingRow) {
             const offsetVal = parseInt(newOffsetValue, 10);
             if (!isNaN(offsetVal)) {
-                UpdateConsumerGroupOffset(selectedGroup, editingOffset.topic, editingOffset.partition, offsetVal)
+                UpdateConsumerGroupOffset(editingRow.groupId, editingRow.topic, editingRow.partition, offsetVal)
                     .then(() => {
-                        // Refresh offsets
-                        GetConsumerGroupOffsets(selectedGroup).then(setOffsets).catch(console.error);
                         setIsEditDialogOpen(false);
+                        fetchData(); // Refresh data
                     })
                     .catch(console.error);
             }
@@ -69,79 +112,71 @@ export function ConsumerGroupsView() {
 
     return (
         <div className="p-8 h-full flex flex-col">
-            <h1 className="text-3xl font-bold mb-6">Consumer Groups</h1>
-            <div className="flex-1 overflow-auto border rounded-md p-4 bg-muted/50 mb-4">
+            <div className="flex justify-between items-center mb-6">
+                <h1 className="text-3xl font-bold">Consumer Groups</h1>
+                <Button variant="outline" onClick={fetchData} disabled={isLoading}>
+                    {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    Refresh
+                </Button>
+            </div>
+
+            <div className="flex-1 overflow-auto border rounded-md p-4 bg-muted/50">
                 <Table>
                     <TableHeader>
                         <TableRow>
                             <TableHead>Group ID</TableHead>
                             <TableHead>State</TableHead>
+                            <TableHead>Topic</TableHead>
+                            <TableHead>Partition</TableHead>
+                            <TableHead>Offset</TableHead>
+                            <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
                     </TableHeader>
                     <TableBody>
-                        {groups && groups.map((group) => (
-                            <TableRow
-                                key={group.id}
-                                className={`cursor-pointer ${selectedGroup === group.id ? "bg-muted" : ""}`}
-                                onClick={() => handleGroupClick(group.id)}
-                            >
-                                <TableCell className="font-medium">{group.id}</TableCell>
-                                <TableCell>{group.state}</TableCell>
-                            </TableRow>
-                        ))}
-                        {(!groups || groups.length === 0) && (
+                        {rows.length === 0 && !isLoading ? (
                             <TableRow>
-                                <TableCell colSpan={2} className="text-center">No consumer groups found.</TableCell>
+                                <TableCell colSpan={6} className="text-center h-24 text-muted-foreground">
+                                    No consumer groups found.
+                                </TableCell>
                             </TableRow>
+                        ) : (
+                            rows.map((row, idx) => (
+                                <TableRow key={`${row.groupId}-${row.topic}-${row.partition}-${idx}`}>
+                                    <TableCell className="font-medium">{row.groupId}</TableCell>
+                                    <TableCell>{row.state}</TableCell>
+                                    <TableCell>{row.topic !== "-" ? row.topic : <span className="text-muted-foreground italic">N/A</span>}</TableCell>
+                                    <TableCell>{row.partition !== -1 ? row.partition : <span className="text-muted-foreground italic">N/A</span>}</TableCell>
+                                    <TableCell>{row.offset !== -1 ? row.offset : <span className="text-muted-foreground italic">N/A</span>}</TableCell>
+                                    <TableCell className="text-right">
+                                        {row.topic !== "-" && (
+                                            <DropdownMenu>
+                                                <DropdownMenuTrigger asChild>
+                                                    <Button variant="ghost" className="h-8 w-8 p-0">
+                                                        <span className="sr-only">Open menu</span>
+                                                        <MoreHorizontal className="h-4 w-4" />
+                                                    </Button>
+                                                </DropdownMenuTrigger>
+                                                <DropdownMenuContent align="end">
+                                                    <DropdownMenuItem onClick={() => handleEditOffset(row)}>
+                                                        Edit Offset
+                                                    </DropdownMenuItem>
+                                                </DropdownMenuContent>
+                                            </DropdownMenu>
+                                        )}
+                                    </TableCell>
+                                </TableRow>
+                            ))
                         )}
                     </TableBody>
                 </Table>
             </div>
-
-            {selectedGroup && (
-                <div className="h-1/2 border rounded-md p-4 bg-background overflow-auto shadow-inner flex flex-col">
-                    <div className="flex justify-between items-center mb-4">
-                        <h3 className="font-bold text-lg">Offsets for {selectedGroup}</h3>
-                        <Button variant="ghost" size="sm" onClick={() => setSelectedGroup(null)}>Close</Button>
-                    </div>
-                    <div className="flex-1 overflow-auto">
-                        <Table>
-                            <TableHeader>
-                                <TableRow>
-                                    <TableHead>Topic</TableHead>
-                                    <TableHead>Partition</TableHead>
-                                    <TableHead>Offset</TableHead>
-                                    <TableHead className="text-right">Actions</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {offsets.map((offset, idx) => (
-                                    <TableRow key={`${offset.topic}-${offset.partition}-${idx}`}>
-                                        <TableCell>{offset.topic}</TableCell>
-                                        <TableCell>{offset.partition}</TableCell>
-                                        <TableCell>{offset.offset}</TableCell>
-                                        <TableCell className="text-right">
-                                            <Button size="sm" variant="outline" onClick={() => handleEditOffset(offset)}>Edit</Button>
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                                {offsets.length === 0 && (
-                                    <TableRow>
-                                        <TableCell colSpan={4} className="text-center">No offsets found.</TableCell>
-                                    </TableRow>
-                                )}
-                            </TableBody>
-                        </Table>
-                    </div>
-                </div>
-            )}
 
             <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
                 <DialogContent className="sm:max-w-[425px]">
                     <DialogHeader>
                         <DialogTitle>Edit Offset</DialogTitle>
                         <DialogDescription>
-                            Update the offset for topic <b>{editingOffset?.topic}</b>, partition <b>{editingOffset?.partition}</b>.
+                            Update the offset for group <b>{editingRow?.groupId}</b>, topic <b>{editingRow?.topic}</b>, partition <b>{editingRow?.partition}</b>.
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
